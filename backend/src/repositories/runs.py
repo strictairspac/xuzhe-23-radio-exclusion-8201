@@ -1,13 +1,20 @@
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from src.constants import Action, LEASE_MS, MAX_ATTEMPTS, Status
 from src.database import engine
 from src.encoding import checksum, new_id, now_ms
-from src.models import inputs, results, runs
+from src.models import decisions, inputs, results, runs
 from src.repositories.audit import record
 
 
 public = [column for column in runs.c if column.name not in {"claim", "lease_at_ms"}]
+
+
+def saved_request_decisions(accepted=None):
+    conditions = [decisions.c.kind == "request"]
+    if accepted is not None:
+        conditions.append(decisions.c.accepted.is_(accepted))
+    return and_(*conditions)
 
 
 def enqueue(batch_id: str, actor: str):
@@ -49,10 +56,12 @@ def claim_next():
 
 def finish(run_id: str, claim: str, actor: str, evidence=None, error=None) -> bool:
     with engine.begin() as connection:
+        now = now_ms()
         statement = runs.update().where(
             runs.c.id == run_id, runs.c.claim == claim, runs.c.status == Status.RUNNING,
+            runs.c.lease_at_ms > now,
         ).values(
-            status=Status.FAILED if error else Status.SUCCEEDED, finished_at_ms=now_ms(),
+            status=Status.FAILED if error else Status.SUCCEEDED, finished_at_ms=now,
             claim=None, lease_at_ms=None, error=error,
         )
         if connection.execute(statement).rowcount != 1:
@@ -71,7 +80,28 @@ def get_run(run_id: str):
     ).where(runs.c.id == run_id)
     with engine.connect() as connection:
         row = connection.execute(query).mappings().first()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        payload = connection.execute(
+            select(inputs.c.payload).where(inputs.c.id == row["input_id"])
+        ).scalar_one()
+        saved = connection.execute(
+            select(func.count()).select_from(decisions).where(
+                decisions.c.run_id == run_id, saved_request_decisions(),
+            )
+        ).scalar_one()
+        accepted = connection.execute(
+            select(func.count()).select_from(decisions).where(
+                decisions.c.run_id == run_id, saved_request_decisions(True),
+            )
+        ).scalar_one()
+        return dict(row) | {
+            "progress": {
+                "adjudicated": saved,
+                "accepted": accepted,
+                "total": len(payload["requests"]),
+            }
+        }
 
 
 def list_runs(limit: int, offset: int):

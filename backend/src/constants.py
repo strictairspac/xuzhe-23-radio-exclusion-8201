@@ -23,3 +23,4 @@ class Action(StrEnum):
 WRITERS = frozenset({Role.ADMIN, Role.OPERATOR})
 LEASE_MS = 60_000
 MAX_ATTEMPTS = 3
+ADJUDICATION_BATCH = 10

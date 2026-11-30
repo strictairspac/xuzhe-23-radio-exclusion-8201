@@ -40,6 +40,18 @@ results = Table(
     Column("checksum", String(64), nullable=False),
     Column("evidence", JSON, nullable=False),
 )
+decisions = Table(
+    "run_decisions", metadata,
+    Column("run_id", String(36), ForeignKey("runs.id"), primary_key=True),
+    Column("code", String(20), primary_key=True),
+    Column("kind", String(16), nullable=False),
+    Column("accepted", Boolean, nullable=False),
+    Column("blockers", JSON, nullable=False),
+    Column("row_index", Integer, nullable=False),
+    Column("claim", String(36), nullable=False),
+    Column("created_at_ms", BigInteger, nullable=False),
+    Index("run_decisions_order", "run_id", "kind", "row_index"),
+)
 audits = Table(
     "audit_events", metadata,
     Column("id", String(36), primary_key=True),
